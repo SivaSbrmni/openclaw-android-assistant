@@ -30,6 +30,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusDetail: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var serverManager: CodexServerManager
+    private var browserLoginPending = false
+    private var authCheckInFlight = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,8 +51,35 @@ class MainActivity : AppCompatActivity() {
         startSetupFlow()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!browserLoginPending || authCheckInFlight) return
+
+        // Codex consumes the OAuth redirect through its loopback listener. On
+        // Android the user may return here before that listener exits, so check
+        // the saved token and release a stale waiter when authentication exists.
+        authCheckInFlight = true
+        Thread {
+            val loggedIn = try {
+                serverManager.isLoggedIn()
+            } catch (e: Exception) {
+                Log.w(TAG, "Authentication status check failed: ${e.message}")
+                false
+            }
+            if (loggedIn) {
+                serverManager.stopLoginWaiter()
+                runOnUiThread {
+                    browserLoginPending = false
+                    updateStatus("Authentication detected", "Continuing setup…")
+                }
+            }
+            authCheckInFlight = false
+        }.start()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        serverManager.stopLoginWaiter()
         serverManager.stopServer()
         stopService(Intent(this, CodexForegroundService::class.java))
     }
@@ -229,6 +258,7 @@ class MainActivity : AppCompatActivity() {
         updateStatus("Checking authentication…")
         if (!serverManager.isLoggedIn()) {
             updateStatus("Login required — opening browser…")
+            browserLoginPending = true
             val authOk = serverManager.loginWithUrl(
                 onLoginUrl = { url ->
                     runOnUiThread {
@@ -248,6 +278,7 @@ class MainActivity : AppCompatActivity() {
                     throw RuntimeException("Login failed — check your API key")
                 }
             }
+            browserLoginPending = false
         }
         updateStatus("Authenticated")
 

@@ -27,6 +27,7 @@ class CodexServerManager(private val context: Context) {
 
     private var serverProcess: Process? = null
     private var proxyProcess: Process? = null
+    private var loginProcess: Process? = null
     private var openClawGatewayProcess: Process? = null
     private var openClawControlUiProcess: Process? = null
 
@@ -1211,7 +1212,11 @@ WEOF
     fun isLoggedIn(): Boolean {
         val output = runCapture("${codexBinPath()} login status 2>&1")
         Log.i(TAG, "Login status: $output")
-        return !output.contains("Not logged in", ignoreCase = true)
+        if (output.isBlank() || output.contains("Not logged in", ignoreCase = true)) {
+            return false
+        }
+        return output.contains("Logged in", ignoreCase = true) ||
+            output.contains("authenticated", ignoreCase = true)
     }
 
     /**
@@ -1228,6 +1233,7 @@ WEOF
         pb.redirectErrorStream(true)
 
         val proc = pb.start()
+        loginProcess = proc
         proc.outputStream.bufferedWriter().use { w ->
             w.write(apiKey)
             w.newLine()
@@ -1242,6 +1248,7 @@ WEOF
         }
 
         val exitCode = proc.waitFor()
+        loginProcess = null
         Log.i(TAG, "codex login --with-api-key exited with code $exitCode")
         return exitCode == 0
     }
@@ -1269,6 +1276,7 @@ WEOF
         pb.redirectErrorStream(true)
 
         val proc = pb.start()
+        loginProcess = proc
         val reader = BufferedReader(InputStreamReader(proc.inputStream))
 
         val urlRegex = Regex("""(https://auth\.openai\.com/\S+)""")
@@ -1291,8 +1299,21 @@ WEOF
         }
 
         val exitCode = proc.waitFor()
+        loginProcess = null
         Log.i(TAG, "codex login exited with code $exitCode")
         return exitCode == 0
+    }
+
+    /** Release a stale browser-login waiter after Codex has saved the token. */
+    fun stopLoginWaiter() {
+        loginProcess?.let { proc ->
+            try {
+                proc.destroy()
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not stop login waiter: ${e.message}")
+            }
+        }
+        loginProcess = null
     }
 
     // ── Health check ────────────────────────────────────────────────────────
