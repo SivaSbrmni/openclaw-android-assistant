@@ -33,6 +33,8 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      - name: Download Termux bootstrap asset
+        run: bash android/scripts/download-bootstrap.sh
       - name: Build, lint, and test in CI
         working-directory: android
         run: ./gradlew --no-daemon --stacktrace lintDebug testDebugUnitTest assembleDebug
