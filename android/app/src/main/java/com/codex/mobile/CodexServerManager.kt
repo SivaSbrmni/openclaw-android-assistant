@@ -22,7 +22,7 @@ class CodexServerManager(private val context: Context) {
         private const val TAG = "CodexServerManager"
         const val SERVER_PORT = 18923
         private const val PROXY_PORT = 18924
-        private const val CODEX_VERSION = "0.104.0"
+        private const val CODEX_VERSION = "0.179.0"
         const val OPENCLAW_GATEWAY_PORT = 18789
         const val OPENCLAW_CONTROL_UI_PORT = 19001
     }
@@ -108,7 +108,13 @@ class CodexServerManager(private val context: Context) {
 
     fun isCodexInstalled(): Boolean {
         val paths = BootstrapInstaller.getPaths(context)
-        return File(paths.prefixDir, "lib/node_modules/@openai/codex/bin/codex.js").exists()
+        val packageFile = File(paths.prefixDir, "lib/node_modules/@openai/codex/package.json")
+        if (!packageFile.exists()) return false
+        return try {
+            JSONObject(packageFile.readText()).optString("version") == CODEX_VERSION
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun isServerBundleInstalled(): Boolean = false
@@ -123,7 +129,7 @@ class CodexServerManager(private val context: Context) {
             paths.prefixDir,
             "lib/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex/codex",
         ).exists()
-        val oauthFix = File(paths.prefixDir, ".mobile-dev-station-codex-loopback-fixed")
+        val oauthFix = File(paths.prefixDir, ".mobile-dev-station-codex-loopback-fixed-$CODEX_VERSION")
         return binary && oauthFix.exists()
     }
 
@@ -1175,7 +1181,7 @@ else:
     print("Patched OAuth loopback host occurrences: %d" % count)
 PYEOF
             chmod 700 "$targetPkg/vendor/aarch64-unknown-linux-musl/codex/codex" &&
-            printf '127.0.0.1\\n' > "$prefix/.mobile-dev-station-codex-loopback-fixed" &&
+            printf '127.0.0.1\\n' > "$prefix/.mobile-dev-station-codex-loopback-fixed-$CODEX_VERSION" &&
             rm -rf "$prefix/tmp/_codex_bin" &&
             echo "Platform binary installed"
         """.trimIndent()

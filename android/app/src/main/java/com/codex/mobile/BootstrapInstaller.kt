@@ -24,7 +24,7 @@ import java.util.zip.ZipInputStream
 object BootstrapInstaller {
 
     private const val TAG = "BootstrapInstaller"
-    private const val CACHE_VERSION = "dependency-cache-v1-node-codex-0.104.0"
+    private const val CACHE_VERSION = "dependency-cache-v1-node-codex-0.179.0"
 
     data class Paths(
         val filesDir: String,
