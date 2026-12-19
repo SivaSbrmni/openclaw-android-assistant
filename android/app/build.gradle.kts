@@ -29,6 +29,12 @@ android {
         }
     }
 
+    // This artifact is the sideload/F-Droid runtime build, not a Play build.
+    // The Play target check conflicts with the target-28 W^X-compatible route.
+    lint {
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
