@@ -7,6 +7,8 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Manages the lifecycle of the Node.js codex-web-local server process running
@@ -30,6 +32,7 @@ class CodexServerManager(private val context: Context) {
     private var loginProcess: Process? = null
     private var openClawGatewayProcess: Process? = null
     private var openClawControlUiProcess: Process? = null
+    private var selectedCodexModel: String? = null
 
     /** Safe-to-share diagnostics from the last failed setup operation. */
     var lastErrorDetails: String? = null
@@ -736,13 +739,46 @@ H3
      * auth=none + dangerouslyDisableDeviceAuth + allowInsecureAuth
      * lets any local client connect without authentication.
      */
-    fun configureOpenClawAuth() {
+    data class OllamaConfig(
+        val apiKey: String,
+        val model: String,
+        val baseUrl: String = "https://ollama.com",
+    )
+
+    fun hasOllamaConfig(): Boolean {
+        val file = File(BootstrapInstaller.getPaths(context).homeDir, ".openclaw/openclaw.json")
+        return file.exists() && file.readText().contains("\"ollama\"")
+    }
+
+    fun configureOpenClawAuth(ollama: OllamaConfig? = null) {
         val paths = BootstrapInstaller.getPaths(context)
         val prefix = paths.prefixDir
         val openclawDir = File(paths.homeDir, ".openclaw")
         openclawDir.mkdirs()
 
         val configFile = File(openclawDir, "openclaw.json")
+        val keepExistingOllama = ollama == null && hasOllamaConfig()
+        val openClawPrimary = ollama?.let { "ollama/${it.model}" } ?:
+            "openai-codex/${selectedCodexModel ?: "gpt-5.3-codex"}"
+        val ollamaBlock = ollama?.let {
+            """,
+              "models": {
+                "providers": {
+                  "ollama": {
+                    "baseUrl": "${jsonEscape(it.baseUrl)}",
+                    "api": "ollama",
+                    "apiKey": "${jsonEscape(it.apiKey)}",
+                    "models": [{
+                      "id": "${jsonEscape(it.model)}",
+                      "name": "${jsonEscape(it.model)}",
+                      "input": ["text"],
+                      "contextWindow": 32768,
+                      "maxTokens": 8192
+                    }]
+                  }
+                }
+              }"""
+        } ?: ""
         val configJson = """
             |{
             |  "meta": {
@@ -766,17 +802,17 @@ H3
             |    "auth": {
             |      "mode": "none"
             |    }
-            |  },
+            |  }$ollamaBlock,
             |  "agents": {
             |    "defaults": {
             |      "model": {
-            |        "primary": "openai-codex/gpt-5.3-codex"
+            |        "primary": "$openClawPrimary"
             |      }
             |    }
             |  }
             |}
         """.trimMargin()
-        configFile.writeText(configJson)
+        if (!keepExistingOllama) configFile.writeText(configJson)
         Log.i(TAG, "Wrote OpenClaw config to $configFile")
 
         // Copy the Codex access_token into OpenClaw's auth-profiles.json.
@@ -825,6 +861,9 @@ H3
             Log.w(TAG, "Codex auth.json not found — OpenClaw will lack API credentials")
         }
     }
+
+    private fun jsonEscape(value: String): String =
+        value.replace("\\", "\\\\").replace("\"", "\\\"")
 
     /**
      * Start the OpenClaw WebSocket gateway. Requires openclaw.json to be
@@ -1324,44 +1363,78 @@ WEOF
      * binary can reach OpenAI.
      */
     fun healthCheck(onProgress: (String) -> Unit): Boolean {
-        onProgress("Sending test message…")
-
+        onProgress("Checking the authenticated model catalog…")
         val paths = BootstrapInstaller.getPaths(context)
-        val env = buildEnvironment(paths).toMutableMap()
-        env["HTTPS_PROXY"] = "http://127.0.0.1:$PROXY_PORT"
-        env["HTTP_PROXY"] = "http://127.0.0.1:$PROXY_PORT"
-
-        val shell = "${paths.prefixDir}/bin/sh"
-        val cmd = "${codexBinPath()} exec --skip-git-repo-check \"say hi\" 2>&1"
-
-        val pb = ProcessBuilder(shell, "-c", cmd)
-        pb.environment().clear()
-        pb.environment().putAll(env)
-        pb.directory(File(paths.homeDir))
-        pb.redirectErrorStream(true)
-
-        val proc = pb.start()
-        val sb = StringBuilder()
-        val reader = BufferedReader(InputStreamReader(proc.inputStream))
-        var line = reader.readLine()
-        while (line != null) {
-            val clean = line.replace(Regex("\\x1b\\[[0-9;]*m"), "").trim()
-            Log.d(TAG, "[health] $clean")
-            sb.appendLine(clean)
-            onProgress(clean)
-            line = reader.readLine()
+        val token = try {
+            JSONObject(File(paths.homeDir, ".codex/auth.json").readText())
+                .optJSONObject("tokens")?.optString("access_token")
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not read Codex auth token", e)
+            null
         }
-
-        val exitCode = proc.waitFor()
-        val output = sb.toString().trim()
-        Log.i(TAG, "Health check exit=$exitCode output=$output")
-
-        if (exitCode != 0) {
-            Log.e(TAG, "Health check failed with exit code $exitCode")
+        if (token.isNullOrBlank()) {
+            onProgress("No Codex access token was found")
             return false
         }
 
-        return output.isNotEmpty()
+        val connection = URL("https://api.openai.com/v1/models").openConnection() as HttpURLConnection
+        return try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 30_000
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                onProgress("OpenAI model catalog returned HTTP $code")
+                Log.e(TAG, "Model catalog failure: $body")
+                return false
+            }
+
+            val root = JSONObject(body)
+            val models = root.optJSONArray("data") ?: root.optJSONArray("models") ?: JSONArray()
+            val ids = buildList {
+                for (index in 0 until models.length()) {
+                    val item = models.optJSONObject(index)
+                    val id = item?.optString("id") ?: item?.optString("slug")
+                    if (!id.isNullOrBlank()) add(id)
+                }
+            }
+            val preferred = listOf("gpt-5.3-codex", "gpt-5.1-codex", "gpt-5-codex", "codex-mini-latest")
+            selectedCodexModel = preferred.firstOrNull { ids.contains(it) } ?:
+                ids.firstOrNull { it.contains("codex", ignoreCase = true) && !it.contains("5.2") }
+            val model = selectedCodexModel
+            if (model == null) {
+                onProgress("No accessible Codex model was returned for this account")
+                Log.e(TAG, "Accessible model IDs: ${ids.joinToString()}")
+                return false
+            }
+            configureCodexModel(model)
+            onProgress("Authenticated with model $model")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Model catalog health check failed", e)
+            onProgress("Could not reach the OpenAI model catalog: ${e.message}")
+            false
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun configureCodexModel(model: String) {
+        val paths = BootstrapInstaller.getPaths(context)
+        val configFile = File(paths.homeDir, ".codex/config.toml")
+        var config = if (configFile.exists()) configFile.readText() else ""
+        val escaped = model.replace("\\", "\\\\").replace("\"", "\\\"")
+        val line = "model = \"$escaped\""
+        config = if (Regex("(?m)^model\\s*=.*$").containsMatchIn(config)) {
+            config.replace(Regex("(?m)^model\\s*=.*$"), line)
+        } else {
+            "$line\n$config"
+        }
+        configFile.parentFile?.mkdirs()
+        configFile.writeText(config)
     }
 
     // ── Server lifecycle ────────────────────────────────────────────────────

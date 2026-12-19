@@ -323,7 +323,7 @@ class MainActivity : AppCompatActivity() {
         updateStatus("Authenticated")
 
         // Step 6: Health check
-        updateStatus("Verifying API access…", "Sending test message")
+        updateStatus("Verifying API access…", "Checking available models")
         val healthOk = serverManager.healthCheck { msg -> updateDetail(msg) }
         if (!healthOk) {
             throw RuntimeException("API health check failed — Codex could not reach OpenAI")
@@ -333,7 +333,12 @@ class MainActivity : AppCompatActivity() {
         // Step 7: Configure and start OpenClaw
         if (serverManager.isOpenClawInstalled()) {
             updateStatus("Configuring OpenClaw…")
-            serverManager.configureOpenClawAuth()
+            val ollama = if (serverManager.hasOllamaConfig()) {
+                null
+            } else {
+                requestOllamaConfig()
+            }
+            serverManager.configureOpenClawAuth(ollama)
 
             updateStatus("Starting OpenClaw gateway…")
             serverManager.startOpenClawGateway()
@@ -400,6 +405,47 @@ class MainActivity : AppCompatActivity() {
         synchronized(lock) {
             lock.wait(300_000)
         }
+        return result
+    }
+
+    private fun requestOllamaConfig(): CodexServerManager.OllamaConfig? {
+        var result: CodexServerManager.OllamaConfig? = null
+        val lock = Object()
+        runOnUiThread {
+            val container = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                val padding = (24 * resources.displayMetrics.density).toInt()
+                setPadding(padding, padding / 2, padding, 0)
+            }
+            val key = EditText(this).apply {
+                hint = "Ollama API key (optional)"
+                setSingleLine(true)
+            }
+            val model = EditText(this).apply {
+                hint = "Model, e.g. kimi-k2.5:cloud"
+                setSingleLine(true)
+            }
+            container.addView(key)
+            container.addView(model)
+            AlertDialog.Builder(this)
+                .setTitle("Optional Ollama agent")
+                .setMessage("Add an Ollama Cloud model now, or cancel to keep Codex as the agent.")
+                .setView(container)
+                .setPositiveButton("Use Ollama") { _, _ ->
+                    val apiKey = key.text.toString().trim()
+                    val modelId = model.text.toString().trim()
+                    if (apiKey.isNotBlank() && modelId.isNotBlank()) {
+                        result = CodexServerManager.OllamaConfig(apiKey, modelId)
+                    }
+                    synchronized(lock) { lock.notifyAll() }
+                }
+                .setNegativeButton("Keep Codex") { _, _ ->
+                    synchronized(lock) { lock.notifyAll() }
+                }
+                .setCancelable(false)
+                .show()
+        }
+        synchronized(lock) { lock.wait(300_000) }
         return result
     }
 
