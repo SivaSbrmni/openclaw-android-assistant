@@ -10,7 +10,11 @@ android {
     defaultConfig {
         applicationId = "com.codex.mobile"
         minSdk = 24
-        targetSdk = 36
+        // This GitHub/F-Droid sideload build executes the bundled Termux
+        // bootstrap from app-private storage. Android's W^X enforcement blocks
+        // that runtime for targetSdk 29+, so keep this route at API 28 until
+        // the API 36 native-library extraction route is implemented.
+        targetSdk = 28
         versionCode = 2
         versionName = "0.1.1-mobile-dev-station"
     }
