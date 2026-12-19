@@ -1381,7 +1381,7 @@ PYEOF
      * binary can reach OpenAI.
      */
     fun healthCheck(onProgress: (String) -> Unit): Boolean {
-        onProgress("Checking the authenticated model catalog…")
+        onProgress("Checking Codex authentication and available models…")
         val paths = BootstrapInstaller.getPaths(context)
         val token = try {
             val auth = JSONObject(File(paths.homeDir, ".codex/auth.json").readText())
@@ -1408,9 +1408,9 @@ PYEOF
             val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                onProgress("OpenAI model catalog returned HTTP $code")
+                onProgress("OpenAI model catalog returned HTTP $code; validating Codex directly…")
                 Log.e(TAG, "Model catalog failure: $body")
-                return false
+                return probeCodexModels(onProgress, "model catalog HTTP $code: $body")
             }
 
             val root = JSONObject(body)
@@ -1427,9 +1427,9 @@ PYEOF
                 ids.firstOrNull { it.contains("codex", ignoreCase = true) && !it.contains("5.2") }
             val model = selectedCodexModel
             if (model == null) {
-                onProgress("No accessible Codex model was returned for this account")
                 Log.e(TAG, "Accessible model IDs: ${ids.joinToString()}")
-                return false
+                onProgress("Model catalog returned no Codex model; validating Codex directly…")
+                return probeCodexModels(onProgress, "model catalog returned: ${ids.joinToString()}")
             }
             configureCodexModel(model)
             onProgress("Authenticated with model $model")
@@ -1441,6 +1441,56 @@ PYEOF
         } finally {
             connection.disconnect()
         }
+    }
+
+    /**
+     * Some Codex OAuth sessions can authenticate inference while rejecting the
+     * generic model catalog request. A completed Codex inference is the
+     * authoritative entitlement check, so try the supported Codex models
+     * directly before declaring a valid login unusable.
+     */
+    private fun probeCodexModels(
+        onProgress: (String) -> Unit,
+        catalogFailure: String,
+    ): Boolean {
+        val paths = BootstrapInstaller.getPaths(context)
+        val env = buildEnvironment(paths).toMutableMap()
+        env["HTTPS_PROXY"] = "http://127.0.0.1:$PROXY_PORT"
+        env["HTTP_PROXY"] = "http://127.0.0.1:$PROXY_PORT"
+        val candidates = listOf("gpt-5.3-codex", "gpt-5.1-codex", "gpt-5-codex", "codex-mini-latest")
+        var lastOutput = catalogFailure
+
+        for (candidate in candidates) {
+            onProgress("Testing Codex model $candidate…")
+            try {
+                val pb = ProcessBuilder(
+                    codexBinPath(), "exec", "--skip-git-repo-check", "--model", candidate,
+                    "Reply with exactly OK",
+                )
+                pb.environment().clear()
+                pb.environment().putAll(env)
+                pb.directory(File(paths.homeDir))
+                pb.redirectErrorStream(true)
+                val proc = pb.start()
+                val output = proc.inputStream.bufferedReader().use { it.readText() }.trim()
+                val exitCode = proc.waitFor()
+                Log.i(TAG, "Codex probe model=$candidate exit=$exitCode output=$output")
+                if (exitCode == 0 && output.isNotBlank()) {
+                    selectedCodexModel = candidate
+                    configureCodexModel(candidate)
+                    onProgress("Authenticated with model $candidate")
+                    return true
+                }
+                lastOutput = "$candidate exit=$exitCode: $output"
+            } catch (e: Exception) {
+                lastOutput = "$candidate: ${e.message}"
+                Log.e(TAG, "Codex probe failed for $candidate", e)
+            }
+        }
+
+        Log.e(TAG, "No Codex model passed direct inference. $lastOutput")
+        onProgress("No accessible Codex model was found. Details: $lastOutput")
+        return false
     }
 
     private fun configureCodexModel(model: String) {
