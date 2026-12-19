@@ -5,17 +5,14 @@ plugins {
 
 android {
     namespace = "com.codex.mobile"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.codex.mobile"
         minSdk = 24
-        // targetSdk 28 allows executing binaries from app data directory.
-        // Android 10+ (targetSdk 29+) enforces W^X which blocks this via SELinux.
-        // Termux (F-Droid) uses the same approach.
-        targetSdk = 28
+        targetSdk = 36
         versionCode = 2
-        versionName = "0.1.1"
+        versionName = "0.1.1-mobile-dev-station"
     }
 
     buildTypes {

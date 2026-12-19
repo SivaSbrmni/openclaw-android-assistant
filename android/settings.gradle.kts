@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "CodexMobile"
+rootProject.name = "MobileDevStation"
 include(":app")

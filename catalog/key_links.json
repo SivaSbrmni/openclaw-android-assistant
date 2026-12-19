@@ -1,0 +1,22 @@
+{
+  "openai": {"keyUrl": "https://platform.openai.com/api-keys", "status": "confirmed", "source": "https://help.openai.com/en/articles/4936850-where-do-i-find-my-openai-api-key"},
+  "anthropic": {"keyUrl": "https://platform.claude.com/keys/api-keys", "status": "confirmed", "source": "https://platform.claude.com/docs/en/get-api-key", "note": "URL as stated by the docs page; the nightly link check must pass"},
+  "google": {"keyUrl": "https://aistudio.google.com/apikey", "status": "repo-docs", "source": "repo docs/providers/google.md"},
+  "xai": {"keyUrl": "https://console.x.ai/team/default/api-keys", "status": "confirmed", "source": "https://docs.grok.com/developers/quickstart", "note": "docs now state base URL https://api.grok.com/v1 and prepaid credits; repo seed has https://api.x.ai/v1, check both"},
+  "mistral": {"keyUrl": "https://console.mistral.ai/api-keys", "status": "confirmed", "source": "https://docs.mistral.ai/getting-started/quickstarts/studio/activate-and-generate-api-key"},
+  "deepseek": {"keyUrl": "https://platform.deepseek.com/api_keys", "status": "repo-docs", "source": "repo docs/providers/deepseek.md"},
+  "moonshot": {"keyUrl": "https://platform.kimi.ai/console/api-keys", "status": "confirmed", "source": "https://platform.kimi.ai/docs/get-your-api-key"},
+  "zai": {"keyUrl": "https://z.ai/manage-apikey/apikey-list", "status": "repo-docs", "source": "repo docs/providers/zai.md"},
+  "qwen-token-plan": {"keyUrl": "https://home.qwencloud.com/api-keys", "status": "repo-docs", "source": "repo docs/providers/qwen.md"},
+  "groq": {"keyUrl": "https://console.groq.com/keys", "status": "repo-docs", "source": "repo docs/providers/groq.md"},
+  "together": {"keyUrl": "https://api.together.ai/settings/api-keys", "status": "repo-docs", "source": "repo docs/providers/together.md"},
+  "fireworks": {"keyUrl": "https://app.fireworks.ai/settings/users/api-keys", "status": "confirmed", "source": "https://docs.fireworks.ai/api-reference/introduction.md"},
+  "cerebras": {"keyUrl": "https://cloud.cerebras.ai", "status": "confirmed", "source": "https://inference-docs.cerebras.ai/console/api-keys", "note": "open API Keys in the left nav; paid accounts pick a project first"},
+  "cohere": {"keyUrl": "https://dashboard.cohere.com/", "status": "unverified", "source": "https://docs.cohere.com/docs/going-live", "note": "dashboard confirmed; exact API keys path not named by the docs page"},
+  "huggingface": {"keyUrl": "https://huggingface.co/settings/tokens", "status": "repo-docs", "source": "repo docs/providers/huggingface.md"},
+  "nvidia": {"keyUrl": "https://build.nvidia.com/settings/api-keys", "status": "repo-docs", "source": "repo docs/providers/nvidia.md"},
+  "deepinfra": {"keyUrl": "https://deepinfra.com/dash/api_keys", "status": "unverified"},
+  "ollama-cloud": {"keyUrl": "https://ollama.com/settings/keys", "status": "unverified"},
+  "github-copilot": {"keyUrl": null, "status": "unverified", "note": "no pasted key; sign in with a GitHub device code"},
+  "openrouter": {"addIfMissing": true, "name": "OpenRouter", "apiType": "openai-completions", "baseUrls": ["https://openrouter.ai/api/v1"], "authMethods": ["api-key", "oauth"], "envVars": ["OPENROUTER_API_KEY"], "keyUrl": "https://openrouter.ai/keys", "status": "repo-docs", "source": "repo docs/providers/openrouter.md", "note": "models are discovered at runtime; base URL added by us, not from the repo manifest"}
+}
