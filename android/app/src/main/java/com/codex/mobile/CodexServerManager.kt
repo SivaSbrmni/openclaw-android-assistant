@@ -119,10 +119,12 @@ class CodexServerManager(private val context: Context) {
      */
     fun isPlatformBinaryInstalled(): Boolean {
         val paths = BootstrapInstaller.getPaths(context)
-        return File(
+        val binary = File(
             paths.prefixDir,
             "lib/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/codex/codex",
         ).exists()
+        val oauthFix = File(paths.prefixDir, ".mobile-dev-station-codex-loopback-fixed")
+        return binary && oauthFix.exists()
     }
 
     // ── Installation ────────────────────────────────────────────────────────
@@ -1158,6 +1160,22 @@ WEOF
             cp package/vendor/aarch64-unknown-linux-musl/codex/codex "$targetPkg/vendor/aarch64-unknown-linux-musl/codex/codex" &&
             cp package/package.json "$targetPkg/package.json" &&
             chmod 700 "$targetPkg/vendor/aarch64-unknown-linux-musl/codex/codex" &&
+            python3 - "$targetPkg/vendor/aarch64-unknown-linux-musl/codex/codex" << 'PYEOF'
+import sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    data = f.read()
+updated = data.replace(b"localhost", b"127.0.0.1")
+count = data.count(b"localhost")
+if updated == data:
+    print("OAuth loopback literal was already IPv4-safe or absent")
+else:
+    with open(path, "wb") as f:
+        f.write(updated)
+    print("Patched OAuth loopback host occurrences: %d" % count)
+PYEOF
+            chmod 700 "$targetPkg/vendor/aarch64-unknown-linux-musl/codex/codex" &&
+            printf '127.0.0.1\\n' > "$prefix/.mobile-dev-station-codex-loopback-fixed" &&
             rm -rf "$prefix/tmp/_codex_bin" &&
             echo "Platform binary installed"
         """.trimIndent()
