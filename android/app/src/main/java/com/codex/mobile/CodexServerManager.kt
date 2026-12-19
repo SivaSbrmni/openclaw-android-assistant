@@ -1366,8 +1366,11 @@ WEOF
         onProgress("Checking the authenticated model catalog…")
         val paths = BootstrapInstaller.getPaths(context)
         val token = try {
-            JSONObject(File(paths.homeDir, ".codex/auth.json").readText())
-                .optJSONObject("tokens")?.optString("access_token")
+            val auth = JSONObject(File(paths.homeDir, ".codex/auth.json").readText())
+            auth.optJSONObject("tokens")?.optString("access_token")?.takeIf { it.isNotBlank() }
+                ?: auth.optString("OPENAI_API_KEY").takeIf { it.isNotBlank() }
+                ?: auth.optString("api_key").takeIf { it.isNotBlank() }
+                ?: auth.optString("apiKey").takeIf { it.isNotBlank() }
         } catch (e: Exception) {
             Log.e(TAG, "Could not read Codex auth token", e)
             null

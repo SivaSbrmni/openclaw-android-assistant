@@ -34,6 +34,9 @@ class MainActivity : AppCompatActivity() {
     private var browserLoginPending = false
     private var authCheckInFlight = false
     private var setupStarted = false
+    private var providerMode = "chatgpt"
+    private var startupApiKey: String? = null
+    private var startupOllama: CodexServerManager.OllamaConfig? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,7 +66,7 @@ class MainActivity : AppCompatActivity() {
                 STORAGE_PERMISSION_REQUEST,
             )
         } else {
-            startSetupFlowOnce()
+            showProviderSelection()
         }
     }
 
@@ -76,8 +79,52 @@ class MainActivity : AppCompatActivity() {
         if (requestCode == STORAGE_PERMISSION_REQUEST) {
             // The cache is an optimization, not a setup prerequisite. Continue
             // even if the user declines shared-storage access.
-            startSetupFlowOnce()
+            showProviderSelection()
         }
+    }
+
+    private fun showProviderSelection() {
+        if (setupStarted) return
+        val choices = arrayOf("ChatGPT browser login", "OpenAI API key", "Ollama Cloud")
+        var selected = 0
+        AlertDialog.Builder(this)
+            .setTitle("Choose your agent provider")
+            .setSingleChoiceItems(choices, 0) { _, which -> selected = which }
+            .setMessage("You can change providers later by reopening setup.")
+            .setPositiveButton("Continue") { _, _ ->
+                when (selected) {
+                    1 -> {
+                        Thread {
+                            val key = requestApiKey()
+                            runOnUiThread {
+                                if (key.isBlank()) showError("No OpenAI API key was provided") else {
+                                    providerMode = "openai_key"
+                                    startupApiKey = key
+                                    startSetupFlowOnce()
+                                }
+                            }
+                        }.start()
+                    }
+                    2 -> {
+                        Thread {
+                            val config = requestOllamaConfig()
+                            runOnUiThread {
+                                if (config == null) showError("Ollama requires an API key and model") else {
+                                    providerMode = "ollama"
+                                    startupOllama = config
+                                    startSetupFlowOnce()
+                                }
+                            }
+                        }.start()
+                    }
+                    else -> {
+                        providerMode = "chatgpt"
+                        startSetupFlowOnce()
+                    }
+                }
+            }
+            .setCancelable(false)
+            .show()
     }
 
     private fun startSetupFlowOnce() {
@@ -296,7 +343,14 @@ class MainActivity : AppCompatActivity() {
 
         // Step 5: Authenticate via `codex login`
         updateStatus("Checking authentication…")
-        if (!serverManager.isLoggedIn()) {
+        if (providerMode == "ollama") {
+            updateStatus("Using Ollama Cloud", "ChatGPT login is not required")
+        } else if (providerMode == "openai_key" && !startupApiKey.isNullOrBlank()) {
+            updateStatus("Authenticating with OpenAI API key…")
+            if (!serverManager.loginWithApiKey(startupApiKey!!)) {
+                throw RuntimeException("OpenAI API key login failed")
+            }
+        } else if (!serverManager.isLoggedIn()) {
             updateStatus("Login required — opening browser…")
             browserLoginPending = true
             val authOk = serverManager.loginWithUrl(
@@ -320,20 +374,24 @@ class MainActivity : AppCompatActivity() {
             }
             browserLoginPending = false
         }
-        updateStatus("Authenticated")
+        updateStatus(if (providerMode == "ollama") "Ollama selected" else "Authenticated")
 
         // Step 6: Health check
-        updateStatus("Verifying API access…", "Checking available models")
-        val healthOk = serverManager.healthCheck { msg -> updateDetail(msg) }
-        if (!healthOk) {
-            throw RuntimeException("API health check failed — Codex could not reach OpenAI")
+        if (providerMode != "ollama") {
+            updateStatus("Verifying API access…", "Checking available models")
+            val healthOk = serverManager.healthCheck { msg -> updateDetail(msg) }
+            if (!healthOk) {
+                throw RuntimeException("API health check failed — no accessible Codex model was found")
+            }
+            updateStatus("API verified")
         }
-        updateStatus("API verified")
 
         // Step 7: Configure and start OpenClaw
         if (serverManager.isOpenClawInstalled()) {
             updateStatus("Configuring OpenClaw…")
-            val ollama = if (serverManager.hasOllamaConfig()) {
+            val ollama = if (startupOllama != null) {
+                startupOllama
+            } else if (serverManager.hasOllamaConfig()) {
                 null
             } else {
                 requestOllamaConfig()
