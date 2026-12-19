@@ -733,7 +733,7 @@ H3
             |{
             |  "meta": {
             |    "lastTouchedVersion": "2026.2.21-2",
-            |    "lastTouchedAt": "${java.time.Instant.now()}"
+            |    "lastTouchedAt": "${System.currentTimeMillis()}"
             |  },
             |  "commands": {
             |    "native": "auto",
