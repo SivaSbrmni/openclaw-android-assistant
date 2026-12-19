@@ -190,7 +190,11 @@ class MainActivity : AppCompatActivity() {
             updateStatus("Installing Codex CLI…", "This may take a few minutes")
             val codexOk = serverManager.installCodex { msg -> updateDetail(msg) }
             if (!codexOk) {
-                throw RuntimeException("Failed to install Codex")
+                throw RuntimeException(
+                    listOf("Failed to install Codex", serverManager.lastErrorDetails)
+                        .filterNotNull()
+                        .joinToString("\n\n"),
+                )
             }
         }
 
@@ -331,7 +335,7 @@ class MainActivity : AppCompatActivity() {
     // ── UI helpers ──────────────────────────────────────────────────────────
 
     private fun showError(message: String) {
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.error_title)
             .setMessage(message)
             .setPositiveButton(R.string.retry) { _, _ ->
@@ -341,7 +345,14 @@ class MainActivity : AppCompatActivity() {
                 finish()
             }
             .setCancelable(false)
-            .show()
+            .create()
+        dialog.setButton(AlertDialog.BUTTON_NEUTRAL, "Copy details") { _, _ ->
+            val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+            clipboard.setPrimaryClip(
+                android.content.ClipData.newPlainText("Mobile Dev Station error", message),
+            )
+        }
+        dialog.show()
     }
 
     private fun showLoading(show: Boolean) {

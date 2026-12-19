@@ -30,6 +30,10 @@ class CodexServerManager(private val context: Context) {
     private var openClawGatewayProcess: Process? = null
     private var openClawControlUiProcess: Process? = null
 
+    /** Safe-to-share diagnostics from the last failed setup operation. */
+    var lastErrorDetails: String? = null
+        private set
+
     val isRunning: Boolean
         get() {
             val proc = serverProcess ?: return false
@@ -979,17 +983,48 @@ H3
         val paths = BootstrapInstaller.getPaths(context)
         val prefix = paths.prefixDir
         val npmCli = "$prefix/lib/node_modules/npm/bin/npm-cli.js"
+        val output = ArrayDeque<String>()
 
         onProgress("Installing Codex CLI…")
+        val command =
+            "node \"$npmCli\" install --global --prefix \"$prefix\" --no-audit --no-fund @openai/codex@$CODEX_VERSION 2>&1"
         val codexCode = runInPrefix(
-            "node $npmCli install -g @openai/codex 2>&1",
-            onOutput = { onProgress(it) },
+            command,
+            onOutput = {
+                if (output.size >= 80) output.removeFirst()
+                output.addLast(it)
+                onProgress(it)
+            },
         )
-        if (codexCode != 0) {
-            Log.e(TAG, "npm install @openai/codex failed with code $codexCode")
+        if (codexCode != 0 || !isCodexInstalled()) {
+            val verification = try {
+                runCapture(
+                    "node --version 2>&1; npm --version 2>&1; " +
+                        "printf 'prefix=%s\\n' \"${'$'}PREFIX\"; " +
+                        "ls -la \"$prefix/lib/node_modules/@openai\" 2>&1; " +
+                        "test -f \"$prefix/lib/node_modules/@openai/codex/bin/codex.js\" && " +
+                        "echo 'codex.js=present' || echo 'codex.js=missing'",
+                )
+            } catch (e: Exception) {
+                "verification failed: ${e.message}"
+            }
+            lastErrorDetails = buildString {
+                appendLine("Codex installer diagnostics")
+                appendLine("command: $command")
+                appendLine("exit code: $codexCode")
+                appendLine("expected version: $CODEX_VERSION")
+                appendLine("prefix: $prefix")
+                appendLine("ABI: ${android.os.Build.SUPPORTED_ABIS.joinToString()}")
+                appendLine("--- npm output (last ${output.size} lines) ---")
+                output.forEach(::appendLine)
+                appendLine("--- verification ---")
+                appendLine(verification)
+            }.takeLast(12000)
+            Log.e(TAG, lastErrorDetails!!)
             return false
         }
 
+        lastErrorDetails = null
         ensureCodexWrapperScript()
         return isCodexInstalled()
     }
