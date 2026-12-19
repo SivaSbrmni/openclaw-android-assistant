@@ -94,7 +94,10 @@ class CodexServerManager(private val context: Context) {
 
     fun isNodeInstalled(): Boolean {
         val paths = BootstrapInstaller.getPaths(context)
-        return File(paths.prefixDir, "bin/node").exists()
+        // The executable can remain after a partial install. Node from the
+        // current Termux repository requires OpenSSL 4 at runtime.
+        return File(paths.prefixDir, "bin/node").exists() &&
+            File(paths.prefixDir, "lib/libcrypto.so.4").exists()
     }
 
     fun isCodexInstalled(): Boolean {
@@ -127,7 +130,7 @@ class CodexServerManager(private val context: Context) {
         val downloadCmd = """
             cd $prefix/tmp &&
             apt-get update --allow-insecure-repositories 2>&1;
-            apt-get download --allow-unauthenticated c-ares libicu libsqlite nodejs-lts npm 2>&1
+            apt-get download --allow-unauthenticated c-ares libicu libsqlite openssl nodejs-lts npm 2>&1
         """.trimIndent()
 
         val dlCode = runInPrefix(downloadCmd, onOutput = { onProgress(it) })
