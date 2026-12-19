@@ -2,6 +2,7 @@ package com.codex.mobile
 
 import android.content.Context
 import android.os.Build
+import android.os.Environment
 import android.system.Os
 import android.util.Log
 import java.io.BufferedReader
@@ -23,6 +24,7 @@ import java.util.zip.ZipInputStream
 object BootstrapInstaller {
 
     private const val TAG = "BootstrapInstaller"
+    private const val CACHE_VERSION = "dependency-cache-v1-node-codex-0.104.0"
 
     data class Paths(
         val filesDir: String,
@@ -59,6 +61,13 @@ object BootstrapInstaller {
 
         if (prefixFile.isDirectory && File(prefixFile, "bin/sh").exists()) {
             Log.i(TAG, "Bootstrap already installed at ${paths.prefixDir}")
+            return
+        }
+
+        if (restorePersistentDependencyCache(context, onProgress)) {
+            File(paths.homeDir).mkdirs()
+            File(paths.tmpDir).mkdirs()
+            Log.i(TAG, "Restored dependency environment from persistent cache")
             return
         }
 
@@ -165,6 +174,91 @@ object BootstrapInstaller {
 
         Log.i(TAG, "Bootstrap installed successfully at ${paths.prefixDir}")
     }
+
+    /**
+     * Store only the installed dependency prefix in shared Downloads storage.
+     * The home directory, Codex auth files, and user workspace are deliberately
+     * excluded so reinstall persistence cannot silently persist credentials.
+     */
+    fun savePersistentDependencyCache(context: Context): Boolean {
+        val paths = getPaths(context)
+        val prefix = File(paths.prefixDir)
+        if (!prefix.isDirectory || !File(prefix, "bin/sh").exists()) return false
+
+        val cacheDir = persistentCacheDir()
+        if (!cacheDir.mkdirs() && !cacheDir.isDirectory) return false
+        val archive = File(cacheDir, "environment-${cacheKey()}.tar")
+        val partial = File(cacheDir, "environment-${cacheKey()}.partial")
+
+        return try {
+            partial.delete()
+            val process = ProcessBuilder(
+                "/system/bin/tar", "-cpf", partial.absolutePath,
+                "-C", paths.filesDir, "usr",
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            val code = process.waitFor()
+            if (code != 0 || !partial.isFile || partial.length() == 0L) {
+                Log.w(TAG, "Persistent cache creation failed ($code): $output")
+                partial.delete()
+                return false
+            }
+            if (!partial.renameTo(archive)) {
+                Log.w(TAG, "Could not finalize persistent dependency cache")
+                partial.delete()
+                return false
+            }
+            File(cacheDir, "CACHE_VERSION").writeText(CACHE_VERSION)
+            Log.i(TAG, "Saved persistent dependency cache: ${archive.length()} bytes")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Persistent cache creation failed: ${e.message}")
+            partial.delete()
+            false
+        }
+    }
+
+    private fun restorePersistentDependencyCache(
+        context: Context,
+        onProgress: (String) -> Unit,
+    ): Boolean {
+        val paths = getPaths(context)
+        val cacheDir = persistentCacheDir()
+        val archive = File(cacheDir, "environment-${cacheKey()}.tar")
+        val marker = File(cacheDir, "CACHE_VERSION")
+        if (!archive.isFile || !marker.isFile || marker.readText().trim() != CACHE_VERSION) {
+            return false
+        }
+
+        onProgress("Restoring cached dependencies…")
+        return try {
+            val process = ProcessBuilder(
+                "/system/bin/tar", "-xpf", archive.absolutePath,
+                "-C", paths.filesDir,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            val code = process.waitFor()
+            val valid = code == 0 && File(paths.prefixDir, "bin/sh").exists()
+            if (!valid) {
+                Log.w(TAG, "Persistent cache restore failed ($code): $output")
+                deleteRecursive(File(paths.prefixDir))
+            }
+            valid
+        } catch (e: Exception) {
+            Log.w(TAG, "Persistent cache restore failed: ${e.message}")
+            deleteRecursive(File(paths.prefixDir))
+            false
+        }
+    }
+
+    private fun persistentCacheDir(): File {
+        return File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "Mobile Dev Station/dependency-cache",
+        )
+    }
+
+    private fun cacheKey(): String = determineArchName()
 
     /**
      * The bootstrap was built for com.termux with paths like

@@ -22,6 +22,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "CodexMainActivity"
+        private const val STORAGE_PERMISSION_REQUEST = 4101
     }
 
     private lateinit var webView: WebView
@@ -32,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var serverManager: CodexServerManager
     private var browserLoginPending = false
     private var authCheckInFlight = false
+    private var setupStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +50,39 @@ class MainActivity : AppCompatActivity() {
         requestBatteryOptimizationExemption()
         startForegroundService()
         setupWebView()
+        requestPersistentCachePermission()
+    }
+
+    private fun requestPersistentCachePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                STORAGE_PERMISSION_REQUEST,
+            )
+        } else {
+            startSetupFlowOnce()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == STORAGE_PERMISSION_REQUEST) {
+            // The cache is an optimization, not a setup prerequisite. Continue
+            // even if the user declines shared-storage access.
+            startSetupFlowOnce()
+        }
+    }
+
+    private fun startSetupFlowOnce() {
+        if (setupStarted) return
+        setupStarted = true
         startSetupFlow()
     }
 
@@ -243,6 +278,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         updateStatus("Codex ready")
+
+        // Cache dependencies before authentication so a login problem never
+        // forces the user to redownload the entire environment on reinstall.
+        updateStatus("Saving dependency cache…")
+        BootstrapInstaller.savePersistentDependencyCache(this)
 
         // Step 3c: Write full-access config and create default workspace
         serverManager.ensureFullAccessConfig()
